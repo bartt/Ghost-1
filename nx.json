@@ -1,57 +1,72 @@
 {
-    "$schema": "./node_modules/nx/schemas/nx-schema.json",
-    "namedInputs": {
-        "default": [
-            "{projectRoot}/**/*",
-            "sharedGlobals"
-        ],
-        "sharedGlobals": [
-            "{workspaceRoot}/.npmrc",
-            "{workspaceRoot}/ghost/tsconfig.json",
-            "{workspaceRoot}/package.json",
-            "{workspaceRoot}/pnpm-workspace.yaml",
-            "{workspaceRoot}/pnpm-lock.yaml"
-        ]
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "namedInputs": {
+    "default": ["{projectRoot}/**/*", "sharedGlobals"],
+    "sharedGlobals": [
+      "{workspaceRoot}/package.json",
+      "{workspaceRoot}/pnpm-workspace.yaml",
+      "{workspaceRoot}/pnpm-lock.yaml",
+      "{workspaceRoot}/.nx-cache-version"
+    ]
+  },
+  "parallel": 4,
+  "useDaemonProcess": false,
+  "targetDefaults": {
+    "build": {
+      "dependsOn": ["^build"],
+      "inputs": ["default", "^default"],
+      "outputs": [
+        "{projectRoot}/build",
+        "{projectRoot}/dist",
+        "{projectRoot}/es",
+        "{projectRoot}/types",
+        "{projectRoot}/umd"
+      ],
+      "cache": true
     },
-    "parallel": 4,
-    "targetDefaults": {
-        "build": {
-            "dependsOn": [
-                "^build"
-            ],
-            "inputs": [
-                {
-                    "env": "GHOST_CDN_URL"
-                },
-                "default",
-                "^default"
-            ],
-            "outputs": [
-                "{projectRoot}/dist",
-                "{projectRoot}/es",
-                "{projectRoot}/types",
-                "{projectRoot}/umd"
-            ],
-            "cache": true
-        },
-        "lint": {
-            "cache": true
-        },
-        "test": {
-            "cache": true
-        },
-        "test:unit": {
-            "cache": true,
-            "dependsOn": [
-                "build"
-            ]
-        },
-        "dev": {
-            "dependsOn": [
-                "^dev"
-            ],
-            "continuous": true
+    "lint": {
+      "cache": true
+    },
+    "test": {
+      "cache": true
+    },
+    "test:unit": {
+      "cache": true,
+      "dependsOn": ["build"],
+      "inputs": [
+        "default",
+        "^default",
+        {
+          "runtime": "node -v"
         }
+      ]
     },
-    "cacheDirectory": ".nxcache"
+    "test:types": {
+      "cache": true,
+      "dependsOn": ["^build"]
+    },
+    "test:ci:*": {
+      "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "test:acceptance": {
+      "cache": true,
+      "parallelism": false,
+      "inputs": ["default", "^default", { "env": "CI" }],
+      "outputs": [
+        "{projectRoot}/playwright-report",
+        "{projectRoot}/test-results",
+        "{projectRoot}/test/**/__screenshots__/**"
+      ]
+    },
+    "dev": {
+      "dependsOn": ["^dev"],
+      "continuous": true
+    }
+  },
+  "analytics": true,
+  "nxCloudId": "6a146249a88a39d9ffa5046c",
+  "affected": {
+    "legacy": true
+  }
 }

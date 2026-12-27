@@ -1,0 +1,241 @@
+name: Renovate
+
+# Self-hosted Renovate runner. Replaces the Mend-hosted scheduler so we can tick
+# more frequently than ~4h and clear the dependency backlog within the existing
+# automerge windows. See PLA-48 for the throughput rationale;
+# .github/renovate.json5 is still the source of truth for package rules,
+# schedule, and automergeSchedule. This workflow adds the live GitHub open-PR
+# cap because Renovate's config-level limits are not enough to express "run
+# maintenance, but create no more PRs once 10 are open."
+on:
+  schedule:
+    # Wake the runner only inside the windows where Renovate is actually
+    # allowed to open or maintain PRs (see `windows` in the PR cap step below),
+    # plus a single weekday daytime tick to keep vulnerability-alert state
+    # fresh in the Dependency Dashboard. Ticks outside those windows aren't
+    # no-ops in practice — each one is a 20-30min full extract — so the
+    # previous `17 * * * *` was burning ~17h/day of Actions compute for no
+    # merge benefit.
+    #
+    # :17-past-the-hour offset avoids top-of-hour GH Actions scheduler
+    # contention, which was dropping roughly every other tick on `0 * * * *`.
+    # Hourly cadence inside active windows roughly matches Ghost's CI
+    # duration, giving each merge a fresh rebase + green CI window.
+    #
+    # Times are UTC; matches `windows` in the PR cap step below.
+    # Weekday early-morning window (Mon-Sat 00:00-05:59 UTC). Last tick is
+    # 03:47 rather than the end of the window: Actions has been delivering
+    # these up to ~70min late, so a later cron lands outside the window and
+    # wastes the freshest-CI opportunity of the night.
+    - cron: '47 0-3 * * 1-6'
+    # Weekday evening window (Mon-Fri 23:00-23:59 UTC)
+    - cron: '17 23 * * 1-5'
+    # Weekend - every 2h is plenty; no automerge urgency, just batch creation
+    - cron: '17 */2 * * 0,6'
+    # Weekday daytime CVE pickup tick (Mon-Fri 14:17 UTC)
+    - cron: '17 14 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      ignoreSchedule:
+        description: 'Ignore Renovate schedule for this manual run'
+        required: false
+        default: false
+        type: boolean
+      logLevel:
+        description: 'Renovate log level for this manual run'
+        required: false
+        default: 'info'
+        type: choice
+        options: [info, debug, trace]
+
+concurrency:
+  group: renovate
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  renovate:
+    # Never run on forks: both `schedule` and `workflow_dispatch` can fire on a
+    # fork that has Actions enabled, and this job mints the Renovate GitHub App
+    # token. Matches the fork guard used across the rest of the repo's
+    # privileged workflows.
+    if: github.repository == 'TryGhost/Ghost'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Get GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.TRYGHOST_RENOVATE_APP_ID }}
+          private-key: ${{ secrets.TRYGHOST_RENOVATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: Ghost
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Enforce a live cap on open Renovate PRs while still letting Renovate
+      # maintain and automerge the PRs that already exist.
+      #
+      # Why this lives outside renovate.json5:
+      # - prConcurrentLimit/branchConcurrentLimit are useful guardrails, but
+      #   Renovate computes them from the branches in the current run rather
+      #   than by asking GitHub for every open Renovate PR.
+      # - vulnerability-alert PRs can bypass Renovate's normal branch, PR,
+      #   hourly, and schedule limits.
+      #
+      # Below the cap, restrict PR creation to the number of slots left. At or
+      # above the cap, with RENOVATE_RED_PR_LIMIT red PRs open, or when
+      # RENOVATE_MAINTENANCE_ONLY=true, force dashboard approval for new
+      # branches/PRs. Existing PRs keep updating and merging
+      # on the normal schedule. That gives us "rebase and merge the 10, but
+      # create no more."
+      #
+      # Deliberately does NOT force `updateNotScheduled: true` — that overrides
+      # renovate.json5's `false` and puts a full-fleet force-push in the middle
+      # of the workday, which is exactly what #28207 removed.
+      - name: Configure Renovate PR cap
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_CAP: ${{ vars.RENOVATE_OPEN_PR_CAP || '10' }}
+          RED_LIMIT: ${{ vars.RENOVATE_RED_PR_LIMIT || '4' }}
+          MAINTENANCE_ONLY: ${{ vars.RENOVATE_MAINTENANCE_ONLY || 'false' }}
+          IGNORE_SCHEDULE: ${{ github.event_name == 'workflow_dispatch' && inputs.ignoreSchedule }}
+        run: |
+          set -euo pipefail
+
+          if ! [[ "$PR_CAP" =~ ^[0-9]+$ ]]; then
+            echo "::warning::RENOVATE_OPEN_PR_CAP must be a non-negative integer; falling back to 10."
+            PR_CAP=10
+          fi
+
+          if ! [[ "$RED_LIMIT" =~ ^[0-9]+$ ]]; then
+            echo "::warning::RENOVATE_RED_PR_LIMIT must be a non-negative integer; falling back to 4."
+            RED_LIMIT=4
+          fi
+
+          # Renovate's windows, passed as global config (RENOVATE_CONFIG) so
+          # that an ignoreSchedule run can drop them without overriding the
+          # package rules' own schedules, as forcing `schedule: null` would.
+          # renovate.json5 sets no top-level schedule, so these apply.
+          # - schedule: all weekend, weekday evenings 23:00-23:59, and
+          #   00:00-05:59 Mon-Sat (to 05:59 to absorb Actions scheduler drift).
+          # - automergeSchedule: the same windows.
+          windows='["* * * * 0,6","* 23 * * 1-5","* 0-5 * * 1-6"]'
+          schedule_config="{\"schedule\":$windows,\"automergeSchedule\":$windows}"
+
+          # Count only the PRs Renovate can merge itself. The cap is only
+          # released by Renovate merging something, so a PR it will never
+          # merge must not count. Three kinds of PR are excluded:
+          # - parked: the body says "Automerge: Disabled". Renovate states its
+          #   automerge setting per PR there; `needs:review` was a proxy that
+          #   missed every other automerge exclusion.
+          # - edited: a commit not authored by Renovate. Renovate stops
+          #   updating and automerging a branch someone else pushed to.
+          # - red: the head commit's checks failed. Renovate won't merge it
+          #   until a new version or a human fix turns it green, which took
+          #   weeks for some PRs, and each red PR shrank the cap by one.
+          # Red PRs are bounded separately by RED_LIMIT below, so a broken
+          # main or a bad release can't open the whole backlog as red PRs.
+          # Anything unknown counts: a body without the marker, or a head commit
+          # with no checks yet, tightens the cap rather than loosening it.
+          # `--paginate` fetches every page for the same reason, since a
+          # truncated list undercounts.
+          prs=$(gh api graphql --paginate \
+            -f searchQuery="repo:${{ github.repository }} is:pr is:open author:app/tryghost-renovate" \
+            -f query='
+              query($searchQuery: String!, $endCursor: String) {
+                search(query: $searchQuery, type: ISSUE, first: 50, after: $endCursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
+                    ... on PullRequest {
+                      number
+                      body
+                      authors: commits(last: 100) { nodes { commit { author { email } } } }
+                      head: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+                    }
+                  }
+                }
+              }' \
+            | jq -s '[.[].data.search.nodes[] | {
+                number,
+                parked: ((.body // "") | test("\\*\\*Automerge\\*\\*: Disabled")),
+                edited: any(.authors.nodes[]; (.commit.author.email // "") | test("tryghost-renovate\\[bot\\]") | not),
+                red: ((.head.nodes[0].commit.statusCheckRollup.state // "") | IN("FAILURE", "ERROR"))
+              }]')
+
+          open_count=$(jq '[.[] | select((.parked or .edited or .red) | not)] | length' <<<"$prs")
+          red_count=$(jq '[.[] | select((.parked or .edited | not) and .red)] | length' <<<"$prs")
+          list() { jq -r "[.[] | select($1) | .number | tostring] | join(\", \")" <<<"$prs"; }
+          parked=$(list '.parked')
+          edited=$(list '.edited and (.parked | not)')
+          red=$(list '(.parked or .edited | not) and .red')
+
+          echo "Renovate has $open_count open PRs it can merge itself (cap: $PR_CAP)"
+
+          if [ -n "$parked" ]; then
+            echo "Parked PRs excluded from the cap, each needs a human merge: $parked"
+          fi
+          if [ -n "$edited" ]; then
+            echo "Edited PRs excluded from the cap, Renovate no longer updates or merges them: $edited"
+          fi
+          if [ -n "$red" ]; then
+            echo "Red PRs excluded from the cap ($red_count, limit $RED_LIMIT), each needs a fix or a newer version: $red"
+          fi
+
+          if [ "$MAINTENANCE_ONLY" = "true" ]; then
+            force='{"dependencyDashboardApproval":true,"prCreation":"approval","vulnerabilityAlerts":{"dependencyDashboardApproval":false}}'
+            echo "::notice::RENOVATE_MAINTENANCE_ONLY=true. Running in maintenance-only mode: existing PRs may update/automerge, new PRs require dashboard approval."
+          elif [ "$red_count" -ge "$RED_LIMIT" ]; then
+            force='{"dependencyDashboardApproval":true,"prCreation":"approval","vulnerabilityAlerts":{"dependencyDashboardApproval":false}}'
+            echo "::warning::$red_count Renovate PRs have failing checks ($red), at or above RENOVATE_RED_PR_LIMIT=$RED_LIMIT. Running in maintenance-only mode until they are fixed or closed."
+          elif [ "$open_count" -ge "$PR_CAP" ]; then
+            force='{"dependencyDashboardApproval":true,"prCreation":"approval","vulnerabilityAlerts":{"dependencyDashboardApproval":false}}'
+            echo "::notice::Renovate is at or above the open PR cap. Running in maintenance-only mode: existing PRs may update/automerge, new PRs require dashboard approval."
+          else
+            remaining=$((PR_CAP - open_count))
+            force="{\"prHourlyLimit\":$remaining}"
+
+            if [ "$IGNORE_SCHEDULE" = "true" ]; then
+              # Drop only the global windows. Package rules' own schedules,
+              # such as the weekly groups, still apply.
+              schedule_config='{}'
+            fi
+
+            echo "Renovate may create up to $remaining PR(s) in this run."
+          fi
+
+          echo "RENOVATE_FORCE=$force" >> "$GITHUB_ENV"
+          echo "RENOVATE_CONFIG=$schedule_config" >> "$GITHUB_ENV"
+
+      - name: Self-hosted Renovate
+        uses: renovatebot/github-action@6207c0d561960041bfbfef7521f6603c895b286a # v48.0.4
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+        env:
+          LOG_LEVEL: ${{ inputs.logLevel || 'info' }}
+          RENOVATE_REPOSITORY_CACHE: enabled
+          RENOVATE_REPOSITORIES: TryGhost/Ghost
+          # Ghost is already onboarded via Mend; don't open an onboarding PR.
+          RENOVATE_ONBOARDING: 'false'
+          # pnpm ≥ 11.13 records a pnpmfileChecksum in pnpm-lock.yaml whenever a
+          # .pnpmfile is present. With allowScripts=false (the default) Renovate
+          # regenerates lockfiles with `pnpm install --ignore-pnpmfile`, which
+          # drops the checksum, and CI's frozen install then rejects the lockfile
+          # (ERR_PNPM_LOCKFILE_CONFIG_MISMATCH). allowScripts=true makes Renovate
+          # honour the pnpmfile; dependency install scripts stay blocked because
+          # the repo-level `ignoreScripts` default (true) keeps --ignore-scripts.
+          RENOVATE_ALLOW_SCRIPTS: 'true'
+          # Allowlist the changeset-generation postUpgradeTask (renovate.json5).
+          # Renovate refuses to run any post-upgrade command that isn't matched
+          # by one of these regexes — arbitrary command execution is opt-in. Both
+          # the dep install and the generator command must be matched.
+          # `allowedCommands` is the current name; the old
+          # `allowedPostUpgradeCommands` is silently ignored on Renovate >= 41,
+          # which left every npm PR with a failed `renovate/artifacts` status.
+          # The oxfmt reformat task runs the formatter at the new version.
+          RENOVATE_ALLOWED_COMMANDS: '["^pnpm install --no-frozen-lockfile --filter @internal/scripts --prod --ignore-scripts$", "^node tools/scripts/release/generate-changeset\\.ts$", "^pnpm dlx oxfmt@\\d+\\.\\d+\\.\\d+$"]'

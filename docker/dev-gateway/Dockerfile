@@ -1,17 +1,18 @@
-FROM caddy:2-alpine@sha256:fce4f15aad23222c0ac78a1220adf63bae7b94355d5ea28eee53910624acedfa
+FROM caddy:2.11.9-builder-alpine@sha256:9b3b78b3c3217d80a9c3b1ed0bef225f88a08b13b6ab49d2acb9c25236ce2d8b AS builder
 
-RUN caddy add-package github.com/caddyserver/transform-encoder
+RUN xcaddy build --with github.com/caddyserver/transform-encoder@ba4124974830222da7f12a091cf11ddf4d49363f
 
-# Default proxy targets (can be overridden via environment variables)
+FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy
+
+# Default proxy targets (can be overridden via environment variables).
+# Public apps (portal, comments-ui, signup-form, sodo-search,
+# announcement-bar, admin-toolbar) are served directly from their umd/
+# build output via the Caddyfile's file_server block, not proxied to a
+# dev server — they have no *_DEV_SERVER entry here.
 ENV GHOST_BACKEND=ghost-dev:2368 \
     ADMIN_DEV_SERVER=host.docker.internal:5174 \
-    ADMIN_LIVE_RELOAD_SERVER=host.docker.internal:4200 \
-    PORTAL_DEV_SERVER=host.docker.internal:4175 \
-    COMMENTS_DEV_SERVER=host.docker.internal:7173 \
-    SIGNUP_DEV_SERVER=host.docker.internal:6174 \
-    SEARCH_DEV_SERVER=host.docker.internal:4178 \
-    ANNOUNCEMENT_DEV_SERVER=host.docker.internal:4177 \
-    LEXICAL_DEV_SERVER=host.docker.internal:4173 \
     ANALYTICS_PROXY_TARGET=analytics:3000 \
     ACTIVITYPUB_PROXY_TARGET=host.docker.internal:8080
 

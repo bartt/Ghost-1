@@ -1,47 +1,69 @@
 {
   "name": "ghost-monorepo",
-  "version": "0.0.0-private",
-  "description": "The professional publishing platform",
+  "version": "private",
   "private": true,
-  "packageManager": "pnpm@10.33.0+sha512.10568bb4a6afb58c9eb3630da90cc9516417abebd3fabbe6739f0ae795728da1491e9db5a544c76ad8eb7570f5c4bb3d6c637b2cb41bfdcdb47fa823c8649319",
-  "repository": "https://github.com/TryGhost/Ghost",
-  "author": "Ghost Foundation",
+  "description": "The professional publishing platform",
   "license": "MIT",
-  "monorepo": {
-    "public": false,
-    "internalPackages": true,
-    "repo": "https://github.com/TryGhost/Ghost",
-    "scope": "@tryghost"
-  },
-  "eslintIgnore": [
-    "**/node_modules/**"
-  ],
+  "author": "Ghost Foundation",
+  "repository": "https://github.com/TryGhost/Ghost",
   "scripts": {
     "archive": "pnpm nx run ghost:archive",
-    "build:production": "pnpm nx run ghost:build:tsc && pnpm nx run ghost:build:assets && pnpm nx run @tryghost/admin:build",
     "build": "pnpm nx run-many -t build",
-    "build:clean": "nx reset && rimraf -g 'ghost/*/build' && rimraf -g 'ghost/*/tsconfig.tsbuildinfo'",
-    "clean:hard": "node ./.github/scripts/clean.js",
-    "dev": "pnpm nx run ghost-monorepo:docker:dev",
-    "dev:sqlite": "DEV_COMPOSE_FILES='-f compose.dev.sqlite.yaml' pnpm nx run ghost-monorepo:docker:dev",
-    "dev:mailgun": "DEV_COMPOSE_FILES='-f compose.dev.mailgun.yaml' pnpm nx run ghost-monorepo:docker:dev",
-    "dev:lexical": "EDITOR_URL=http://localhost:2368/ghost/assets/koenig-lexical/ pnpm dev",
-    "dev:analytics": "DEV_COMPOSE_FILES='-f compose.dev.analytics.yaml' pnpm nx run ghost-monorepo:docker:dev",
-    "dev:storage": "DEV_COMPOSE_FILES='-f compose.dev.storage.yaml' pnpm nx run ghost-monorepo:docker:dev",
-    "dev:stripe": "./docker/stripe/with-stripe.sh pnpm nx run ghost-monorepo:docker:dev",
-    "dev:all": "DEV_COMPOSE_FILES='-f compose.dev.analytics.yaml -f compose.dev.storage.yaml' ./docker/stripe/with-stripe.sh pnpm nx run ghost-monorepo:docker:dev",
-    "fix": "pnpm store prune && rimraf -g '**/node_modules' && pnpm install && pnpm nx reset",
-    "knex-migrator": "pnpm --filter ghost run knex-migrator",
-    "setup": "pnpm install && git submodule update --init --recursive",
-    "reset:data": "docker exec ghost-dev bash -c 'cd /home/ghost/ghost/core && node index.js generate-data --clear-database --quantities members:1000,posts:100 --seed 123'",
-    "reset:data:empty": "docker exec ghost-dev bash -c 'cd /home/ghost/ghost/core && node index.js generate-data --clear-database --quantities members:0,posts:0 --seed 123'",
-    "reset:data:xxl": "docker exec ghost-dev bash -c 'cd /home/ghost/ghost/core && node index.js generate-data --clear-database --quantities members:2000000,posts:0,emails:0,members_stripe_customers:0,members_login_events:0,members_status_events:0 --seed 123'",
-    "docker:build": "docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} build",
-    "docker:clean": "docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} --profile all down -v --remove-orphans --rmi local",
-    "docker:down": "docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} down",
-    "lint": "pnpm nx run-many -t lint",
-    "test": "pnpm nx run-many -t test --exclude @tryghost/e2e --exclude ghost-admin",
+    "dev": "nx run ghost-monorepo:dev:host",
+    "dev:docker": "export pnpm_config_enable_global_virtual_store=false GHOST_DEV_LISTEN=0.0.0.0 && pnpm install && pnpm nx run ghost-monorepo:docker:dev",
+    "dev:fake-mailgun": "DEV_COMPOSE_FILES='-f compose.dev.fake-mailgun.yaml' nx run ghost-monorepo:dev:host",
+    "dev:fake-upgrades": "DEV_COMPOSE_FILES='-f compose.dev.fake-upgrades.yaml' nx run ghost-monorepo:dev:host",
+    "dev:lexical": "GHOST_DEV_KOENIG_WATCH=1 nx run ghost-monorepo:dev:host:lexical",
+    "dev:public": "nx run ghost-monorepo:dev:host:public",
+    "dev:full": "DEV_COMPOSE_FILES='-f compose.dev.analytics.yaml -f compose.dev.storage.yaml' ANALYTICS_PROXY_TARGET=127.0.0.1:7182 ./docker/stripe/with-stripe.sh nx run ghost-monorepo:dev:host:public",
+    "dev:analytics": "DEV_COMPOSE_FILES='-f compose.dev.analytics.yaml' ANALYTICS_PROXY_TARGET=127.0.0.1:7182 nx run ghost-monorepo:dev:host",
+    "dev:analytics:local": "DEV_COMPOSE_FILES='-f compose.dev.analytics.yaml' ANALYTICS_PROXY_TARGET=${ANALYTICS_PROXY_TARGET:-127.0.0.1:3000} nx run ghost-monorepo:dev:host",
+    "dev:storage": "DEV_COMPOSE_FILES='-f compose.dev.storage.yaml' nx run ghost-monorepo:dev:host",
+    "dev:stripe": "./docker/stripe/with-stripe.sh nx run ghost-monorepo:dev:host",
+    "dev:multi": "node tools/scripts/with-second-ghost.ts nx run ghost-monorepo:dev:host:multi",
+    "dev:up": "node tools/gx/dev-up.ts",
+    "dev:down": "node tools/gx/dev-down.ts",
+    "dev:status": "node tools/gx/dev-status.ts",
+    "dev:gc": "node tools/gx/dev-gc.ts",
+    "fix": "pnpm store prune && node tools/scripts/clean.ts && pnpm install",
+    "create-package": "pnpm gx generate package",
+    "knex-migrator": "cd ghost && pnpm exec node ../tools/scripts/with-ghost-dev-env.ts env NODE_OPTIONS='--conditions=source --import=tsx' knex-migrator",
+    "bootstrap": "pnpm install && bash tools/scripts/init-submodules.sh && (test \"$(git config --local blame.ignoreRevsFile)\" = .git-blame-ignore-revs || git config --local blame.ignoreRevsFile .git-blame-ignore-revs)",
+    "migrate:db": "cd ghost && pnpm exec node ../tools/scripts/with-ghost-dev-env.ts env NODE_OPTIONS='--conditions=source --import=tsx' knex-migrator migrate",
+    "rollback:db": "cd ghost && pnpm exec node ../tools/scripts/with-ghost-dev-env.ts env NODE_OPTIONS='--conditions=source --import=tsx' knex-migrator rollback",
+    "reset:db": "cd ghost && pnpm exec node ../tools/scripts/with-ghost-dev-env.ts env NODE_OPTIONS='--conditions=source --import=tsx' sh -c 'knex-migrator reset && knex-migrator init'",
+    "reset:db:volume": "docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} --profile docker-dev down && docker volume rm ghost-dev_mysql-data",
+    "reset:data": "pnpm gx data generate --clear-database --quantities members:1000,posts:100 --seed 123",
+    "reset:data:empty": "pnpm gx data generate --clear-database --quantities members:0,posts:0 --seed 123",
+    "reset:data:xxl": "pnpm gx data generate --clear-database --quantities members:2000000,posts:0,emails:0,members_stripe_customers:0,members_login_events:0,members_status_events:0 --seed 123",
+    "seed:multi-sub-scenarios": "pnpm gx data multi-sub-scenarios",
+    "docker:build": "docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} --profile docker-dev build",
+    "docker:build:verbose": "docker compose --progress=plain -f compose.dev.yaml ${DEV_COMPOSE_FILES} --profile docker-dev build",
+    "docker:clean": "docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} --profile '*' down -v --remove-orphans --rmi local",
+    "docker:rebase": "export pnpm_config_enable_global_virtual_store=false && git fetch ${GHOST_UPSTREAM:-origin} main && git rebase ${GHOST_UPSTREAM:-origin}/main && pnpm install && pnpm nx run-many -t build --projects=@tryghost/shade,@tryghost/admin-x-framework && docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} --profile docker-dev up -d --build --force-recreate ghost-dev",
+    "knip": "NODE_OPTIONS=--conditions=source knip",
+    "knip:fix": "NODE_OPTIONS=--conditions=source knip --fix --allow-remove-files=false",
+    "lint": "pnpm lint:oxlint && pnpm nx run-many -t lint lint:boundaries && pnpm lint:dependencies && pnpm lint:packages && pnpm lint:contracts && pnpm lint:framework && pnpm lint:versioning && pnpm lint:docs",
+    "lint:oxlint": "oxlint --deny-warnings",
+    "lint:agent-guidance": "node tools/scripts/ci/check-agent-guidance.ts",
+    "lint:agent-skills": "node tools/scripts/ci/check-agent-skill-links.ts",
+    "lint:doc-links": "git ls-files -z '*.md' ':(exclude,glob).changeset/**' ':(exclude,glob)**/fixture/**' ':(exclude,glob)**/fixtures/**' | xargs -0 remark --use remark-validate-links --frail --quiet",
+    "lint:markdown": "git ls-files -z '*.md' ':(exclude,glob).changeset/**' ':(exclude,glob)**/fixture/**' ':(exclude,glob)**/fixtures/**' | xargs -0 markdownlint-cli2 --config .markdownlint-cli2.jsonc",
+    "lint:boundaries": "node tools/scripts/ci/check-boundaries.ts",
+    "lint:framework": "node tools/scripts/ci/check-framework.ts",
+    "lint:dependencies": "NODE_OPTIONS=--conditions=source knip --dependencies --treat-config-hints-as-errors",
+    "lint:legacy-services": "node tools/scripts/ci/check-legacy-services.ts",
+    "lint:packages": "node tools/scripts/ci/check-internal-packages.ts",
+    "lint:contracts": "node tools/scripts/ci/check-contracts.ts",
+    "lint:versioning": "node tools/scripts/ci/check-versioning-ignore.ts",
+    "lint:docs": "pnpm lint:agent-skills && pnpm lint:agent-guidance && pnpm lint:markdown && pnpm lint:doc-links",
+    "format": "node tools/scripts/format.ts",
+    "format:check": "oxfmt --check",
+    "check": "pnpm format:check && pnpm lint && pnpm test",
+    "test": "pnpm nx run-many -t test:unit test:types",
+    "test:types": "pnpm nx run-many -t test:types",
     "test:unit": "pnpm nx run-many -t test:unit",
+    "test:watch": "vitest",
     "test:e2e": "pnpm --filter @tryghost/e2e test",
     "test:e2e:analytics": "pnpm --filter @tryghost/e2e test:analytics",
     "test:e2e:all": "pnpm --filter @tryghost/e2e test:all",
@@ -49,97 +71,88 @@
     "main": "pnpm main:monorepo && pnpm main:submodules",
     "main:monorepo": "git checkout main && git pull ${GHOST_UPSTREAM:-origin} main && pnpm install",
     "main:submodules": "git submodule sync && git submodule update && git submodule foreach \"git checkout main && git pull ${GHOST_UPSTREAM:-origin} main\"",
-    "preinstall": "node ./.github/scripts/enforce-package-manager.js",
+    "preinstall": "node ./tools/scripts/enforce-package-manager.ts",
     "prepare": "husky .github/hooks",
-    "tb": "tb local start && cd ghost/core/core/server/data/tinybird && tb dev",
-    "tb:install": "curl https://tinybird.co | sh",
-    "data:analytics:generate": "node ghost/core/core/server/data/tinybird/scripts/docker-analytics-manager.js generate",
-    "data:analytics:clear": "node ghost/core/core/server/data/tinybird/scripts/docker-analytics-manager.js clear",
-    "release": "node scripts/release.js",
-    "test:release": "node --test 'scripts/test/*.js'"
-  },
-  "pnpm": {
-    "overrides": {
-      "@tryghost/errors": "^1.3.7",
-      "@tryghost/logging": "4.1.0",
-      "jackspeak": "2.3.6",
-      "moment": "2.24.0",
-      "moment-timezone": "0.5.45",
-      "nwsapi": "2.2.23",
-      "broccoli-persistent-filter": "^2.3.1",
-      "juice": "9.1.0",
-      "ember-basic-dropdown": "6.0.2",
-      "ember-in-viewport": "4.1.0",
-      "eslint-plugin-ghost>@typescript-eslint/eslint-plugin": "8.49.0",
-      "eslint-plugin-ghost>@typescript-eslint/utils": "8.49.0",
-      "ember-svg-jar>cheerio": "1.0.0-rc.12",
-      "juice>cheerio": "0.22.0",
-      "lodash.template": "4.5.0",
-      "@tootallnate/once@<3.0.1": "^3.0.1",
-      "clean-css@<4.1.11": "^4.1.11",
-      "debug@>=4.0.0 <4.3.1": "^4.3.1",
-      "debug@<2.6.9": "^2.6.9",
-      "diff@<3.5.1": "^3.5.1",
-      "diff@>=6.0.0 <8.0.3": "^8.0.3",
-      "follow-redirects@<1.16.0": "^1.16.0",
-      "form-data@<2.5.4": "^2.5.4",
-      "growl@<1.10.0": "^1.10.0",
-      "handlebars@>=4.0.0 <=4.7.8": "^4.7.9",
-      "js-yaml@>=4.0.0 <4.1.1": "^4.1.1",
-      "lodash@<4.18.0": "^4.18.0",
-      "minimatch@<3.1.4": "^3.1.4",
-      "minimatch@>=9.0.0 <9.0.7": "^9.0.7",
-      "minimist@<0.2.4": "^0.2.4",
-      "nth-check@<2.0.1": "^2.0.1",
-      "path-to-regexp@<0.1.13": "^0.1.13",
-      "protobufjs@<7.5.5": "^7.5.5",
-      "qs@>=6.7.0 <=6.14.1": "^6.14.2",
-      "tar@<7.5.11": "^7.5.11",
-      "tmp@<=0.2.3": "^0.2.4",
-      "undici@<6.24.0": "^6.24.0",
-      "underscore@>=1.3.2 <1.12.1": "^1.12.1",
-      "@xmldom/xmldom@<0.8.13": "^0.8.13"
-    },
-    "onlyBuiltDependencies": [
-      "@swc/core",
-      "core-js",
-      "cpu-features",
-      "dtrace-provider",
-      "esbuild",
-      "fsevents",
-      "msw",
-      "nx",
-      "protobufjs",
-      "re2",
-      "sharp",
-      "sqlite3",
-      "ssh2"
-    ]
+    "query-parameter-policy:export": "pnpm --filter ghost query-parameter-policy:export",
+    "tb": "docker compose -f compose.dev.yaml -f compose.dev.analytics.yaml run --rm --no-deps --entrypoint tb tb-cli --local",
+    "tb:test": "pnpm tb test run",
+    "data:analytics:generate": "node tools/scripts/with-ghost-dev-env.ts node ghost/core/server/data/tinybird/scripts/docker-analytics-manager.js generate",
+    "data:analytics:clear": "node tools/scripts/with-ghost-dev-env.ts node ghost/core/server/data/tinybird/scripts/docker-analytics-manager.js clear",
+    "release": "node tools/scripts/release/release.ts",
+    "inventory:typescript": "node tools/scripts/ci/typescript-inventory.ts",
+    "gx": "node tools/gx/cli.ts"
   },
   "devDependencies": {
-    "@actions/core": "3.0.0",
-    "@playwright/test": "1.59.1",
-    "chalk": "4.1.2",
-    "chokidar": "3.6.0",
+    "@playwright/test": "catalog:",
+    "dependency-cruiser": "catalog:",
     "eslint": "catalog:",
-    "eslint-plugin-ghost": "3.5.0",
-    "eslint-plugin-react": "7.37.5",
     "husky": "9.1.7",
-    "inquirer": "8.2.7",
-    "jsonc-parser": "3.3.1",
-    "lint-staged": "16.4.0",
-    "nx": "22.0.4",
-    "rimraf": "6.1.3",
-    "semver": "7.7.4",
-    "typescript": "5.9.3"
+    "knip": "catalog:",
+    "lint-staged": "catalog:",
+    "markdownlint-cli2": "catalog:",
+    "nx": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "remark-cli": "catalog:",
+    "remark-validate-links": "catalog:",
+    "secretlint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "eslintIgnore": [
+    "**/node_modules/**"
+  ],
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.15.1",
+      "onFail": "download"
+    }
+  },
+  "engines": {
+    "node": "^22.24.0 || ^24.24.0 || ^26.15.1"
+  },
+  "packageManager": "pnpm@12.30.1+sha512.d097715d3b7b03933428fe0674dbcebd8feba73d08a05d9e0280138846b4aefecf56d8bf809fca0cd7e7362f28e16cb5fdd5fcd9effd5b44269da9895d4ac7a9",
+  "monorepo": {
+    "public": false,
+    "internalPackages": true,
+    "repo": "https://github.com/TryGhost/Ghost",
+    "scope": "@tryghost"
   },
   "nx": {
     "includedScripts": [],
     "targets": {
+      "lint:boundaries": {
+        "executor": "nx:run-commands",
+        "cache": true,
+        "inputs": [
+          "{workspaceRoot}/.dependency-cruiser.cjs",
+          "{workspaceRoot}/.dependency-cruiser-known-violations.json",
+          "{workspaceRoot}/tools/scripts/ci/check-boundaries.ts",
+          "{workspaceRoot}/tools/scripts/lib/dependency-boundaries.ts",
+          "{workspaceRoot}/tools/configs/oxlint/legacy-services.ts",
+          "{workspaceRoot}/tools/scripts/ci/service-dependency-resolver.mjs",
+          "{workspaceRoot}/ghost/core/**/*",
+          "{workspaceRoot}/ghost/bootstrap/**/*",
+          "{workspaceRoot}/ghost/bin/**/*",
+          "{workspaceRoot}/ghost/shared/**/*",
+          "{workspaceRoot}/ghost/package.json",
+          "{workspaceRoot}/packages/**/*",
+          "{workspaceRoot}/contracts/**/*",
+          "{workspaceRoot}/framework/**/*",
+          "{workspaceRoot}/koenig/**/*",
+          "{workspaceRoot}/clients/**/*",
+          "sharedGlobals"
+        ],
+        "outputs": [],
+        "options": {
+          "command": "node tools/scripts/ci/check-boundaries.ts"
+        }
+      },
       "docker:up": {
         "executor": "nx:run-commands",
         "options": {
-          "command": "docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} up -d --force-recreate --wait"
+          "command": "if [ -n \"$CODESPACES$REMOTE_CONTAINERS\" ]; then echo 'Skipping docker compose up --force-recreate: already running inside a devcontainer, whose own compose lifecycle brought these services up.'; else docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} --profile docker-dev up -d --force-recreate --wait --quiet-pull; fi"
         },
         "dependsOn": [
           "docker:build"
@@ -148,33 +161,171 @@
       "docker:down": {
         "executor": "nx:run-commands",
         "options": {
-          "command": "docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} down"
+          "command": "docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} --profile docker-dev down"
         }
       },
       "docker:build": {
         "executor": "nx:run-commands",
         "options": {
-          "command": "docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} build"
+          "command": "if [ -n \"$CODESPACES$REMOTE_CONTAINERS\" ]; then echo 'Skipping docker compose build: already running inside a devcontainer, whose own compose lifecycle built/pulled these images.'; else docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} --profile docker-dev build; fi"
         }
       },
       "docker:dev": {
         "continuous": true,
         "executor": "nx:run-commands",
         "options": {
-          "command": "trap 'docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} down' EXIT; docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} logs -f"
+          "command": "trap 'docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} --profile docker-dev down' EXIT; docker compose -f compose.dev.yaml ${DEV_COMPOSE_FILES} --profile docker-dev logs -f"
         },
         "dependsOn": [
           "docker:up",
           {
+            "target": "build:assets",
+            "projects": [
+              "ghost"
+            ]
+          },
+          {
             "target": "dev",
             "projects": [
               "@tryghost/admin",
+              "@tryghost/portal"
+            ]
+          }
+        ]
+      },
+      "dev:env": {
+        "executor": "nx:run-commands",
+        "options": {
+          "command": "node tools/scripts/ghost-dev-env.ts"
+        }
+      },
+      "infra:up": {
+        "executor": "nx:run-commands",
+        "options": {
+          "command": "node tools/scripts/dev-infra-up.ts"
+        },
+        "dependsOn": [
+          "dev:env"
+        ]
+      },
+      "dev:host": {
+        "continuous": true,
+        "executor": "nx:run-commands",
+        "options": {
+          "cwd": "ghost",
+          "command": "node ../tools/scripts/with-ghost-dev-env.ts nodemon index.js"
+        },
+        "dependsOn": [
+          "dev:env",
+          "infra:up",
+          {
+            "target": "build:assets",
+            "projects": [
+              "ghost"
+            ]
+          },
+          {
+            "target": "dev:host",
+            "projects": [
+              "@tryghost/admin"
+            ]
+          },
+          {
+            "target": "build",
+            "projects": [
               "@tryghost/portal",
               "@tryghost/comments-ui",
               "@tryghost/signup-form",
               "@tryghost/sodo-search",
               "@tryghost/announcement-bar",
-              "@tryghost/parse-email-address"
+              "@tryghost/admin-toolbar"
+            ]
+          }
+        ]
+      },
+      "dev:host:multi": {
+        "continuous": true,
+        "executor": "nx:run-commands",
+        "options": {
+          "cwd": "ghost",
+          "command": "node ../tools/scripts/dev-wait-for-ghost.ts && GHOST_DEV_BACKEND_PORT=$GHOST_DEV_BACKEND_PORT_2 node ../tools/scripts/with-ghost-dev-env.ts nodemon index.js"
+        },
+        "dependsOn": [
+          "dev:host"
+        ]
+      },
+      "dev:host:lexical": {
+        "continuous": true,
+        "executor": "nx:run-commands",
+        "options": {
+          "cwd": "ghost",
+          "command": "node ../tools/scripts/with-ghost-dev-env.ts nodemon index.js"
+        },
+        "dependsOn": [
+          "dev:env",
+          "infra:up",
+          {
+            "target": "build:assets",
+            "projects": [
+              "ghost"
+            ]
+          },
+          {
+            "target": "dev:host",
+            "projects": [
+              "@tryghost/admin"
+            ]
+          },
+          {
+            "target": "build",
+            "projects": [
+              "@tryghost/portal",
+              "@tryghost/comments-ui",
+              "@tryghost/signup-form",
+              "@tryghost/sodo-search",
+              "@tryghost/announcement-bar",
+              "@tryghost/admin-toolbar"
+            ]
+          },
+          {
+            "target": "dev:integrated",
+            "projects": [
+              "@tryghost/koenig-lexical"
+            ]
+          }
+        ]
+      },
+      "dev:host:public": {
+        "continuous": true,
+        "executor": "nx:run-commands",
+        "options": {
+          "cwd": "ghost",
+          "command": "node ../tools/scripts/with-ghost-dev-env.ts nodemon index.js"
+        },
+        "dependsOn": [
+          "dev:env",
+          "infra:up",
+          {
+            "target": "build:assets",
+            "projects": [
+              "ghost"
+            ]
+          },
+          {
+            "target": "dev:host",
+            "projects": [
+              "@tryghost/admin"
+            ]
+          },
+          {
+            "target": "dev",
+            "projects": [
+              "@tryghost/portal",
+              "@tryghost/comments-ui",
+              "@tryghost/signup-form",
+              "@tryghost/sodo-search",
+              "@tryghost/announcement-bar",
+              "@tryghost/admin-toolbar"
             ]
           }
         ]
